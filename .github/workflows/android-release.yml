@@ -1,0 +1,77 @@
+name: Android — construire l'AAB (Play Store)
+
+# Lancer à la main : onglet Actions > "Android — construire l'AAB" > Run workflow.
+# Le fichier .aab signé est téléchargeable à la fin, dans "Artifacts".
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version affichée aux utilisateurs (ex. 1.0.0)'
+        default: '1.0.0'
+        required: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    env:
+      REVENUECAT_ANDROID_KEY: ${{ secrets.REVENUECAT_ANDROID_KEY }}
+      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
+      PRIVACY_POLICY_URL: ${{ secrets.PRIVACY_POLICY_URL }}
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Vérifier les secrets
+        run: |
+          for v in REVENUECAT_ANDROID_KEY SUPPORT_EMAIL PRIVACY_POLICY_URL KEYSTORE_B64; do
+            if [ -z "${!v}" ]; then echo "::error::Secret manquant : $v (voir README, étape 4)"; exit 1; fi
+          done
+
+      - run: npm ci
+      - run: npm test -- --watch=false
+
+      - name: Injecter la configuration de production
+        run: |
+          node -e "
+          const fs = require('fs');
+          const f = 'src/environments/environment.ts';
+          let s = fs.readFileSync(f, 'utf8');
+          s = s.replace('REPLACE_REVENUECAT_ANDROID_KEY', process.env.REVENUECAT_ANDROID_KEY)
+               .replace('REPLACE_SUPPORT_EMAIL', process.env.SUPPORT_EMAIL)
+               .replace('REPLACE_PRIVACY_POLICY_URL', process.env.PRIVACY_POLICY_URL);
+          if (s.includes('REPLACE_')) { console.error('Placeholders restants'); process.exit(1); }
+          fs.writeFileSync(f, s);
+          "
+
+      - run: npx ng build --configuration production
+      - run: npx cap sync android
+
+      - name: Décoder la clé de signature
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Construire l'AAB signé
+        working-directory: android
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew bundleRelease -PversionCode=${{ github.run_number }} -PversionName=${{ inputs.version_name }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microfacture-aab-${{ inputs.version_name }}-build${{ github.run_number }}
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error

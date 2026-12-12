@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MicroFacture</string>
+    <string name="title_activity_main">MicroFacture</string>
+    <string name="package_name">com.khemais.microfacture</string>
+    <string name="custom_url_scheme">com.khemais.microfacture</string>
+</resources>
